@@ -1,0 +1,63 @@
+#!/bin/sh
+# `claude agents`, listing only the sessions of DIR's repository: its main
+# checkout and the worktrees beside it (<repo><suffix>, default --worktrees).
+#
+# usage: claude-agents-scoped [--worktrees-suffix SUFFIX] DIR [claude agents args...]
+set -eu
+
+view=@view@
+suffix=--worktrees
+if [ "${1-}" = --worktrees-suffix ]; then
+  suffix=$2
+  shift 2
+fi
+if [ $# -lt 1 ]; then
+  echo "usage: claude-agents-scoped [--worktrees-suffix SUFFIX] DIR [claude agents args...]" >&2
+  exit 2
+fi
+dir=$(realpath "$1")
+shift
+
+# The main checkout, also when DIR is one of its worktrees; DIR outside git.
+if common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  top=$(cd "$common/.." && pwd)
+else
+  top=$dir
+fi
+
+mnt=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/claude-agents-scoped.XXXXXX")
+mkdir "$mnt/jobs" "$mnt/sessions"
+for d in jobs sessions; do
+  "$view" "$HOME/.claude/$d" "$mnt/$d" "$top" "$top$suffix" &
+done
+cleanup() {
+  for d in jobs sessions; do fusermount3 -u "$mnt/$d" 2>/dev/null || true; done
+  wait
+  rmdir "$mnt/jobs" "$mnt/sessions" "$mnt"
+}
+trap cleanup EXIT
+# Closing the terminal (or killing the Emacs buffer) sends HUP.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+for _ in $(seq 50); do
+  mountpoint -q "$mnt/jobs" && mountpoint -q "$mnt/sessions" && break
+  sleep 0.1
+done
+if ! { mountpoint -q "$mnt/jobs" && mountpoint -q "$mnt/sessions"; }; then
+  echo "claude-agents-scoped: mounting the filtered views failed" >&2
+  exit 1
+fi
+
+# Private mount namespace: bind the views over the real dirs.  Mounting needs
+# root in a user namespace; the inner unshare maps back to our own uid/gid so
+# claude does not run as (namespaced) root.
+export CAS_MNT="$mnt" CAS_JOBS="$(realpath "$HOME/.claude/jobs")" \
+  CAS_SESSIONS="$(realpath "$HOME/.claude/sessions")" \
+  CAS_UID="$(id -u)" CAS_GID="$(id -g)"
+unshare --map-root-user --mount -- sh -c '
+  mount --bind "$CAS_MNT/jobs" "$CAS_JOBS"
+  mount --bind "$CAS_MNT/sessions" "$CAS_SESSIONS"
+  exec unshare --map-user="$CAS_UID" --map-group="$CAS_GID" -- claude agents "$@"
+' sh "$@"
