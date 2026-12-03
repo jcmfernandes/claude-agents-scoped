@@ -1,6 +1,6 @@
 module github.com/jcmfernandes/claude-agents-scoped
 
-go 1.21
+go 1.27
 
 require github.com/hanwen/go-fuse/v2 v2.12.1
 

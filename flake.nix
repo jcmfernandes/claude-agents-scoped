@@ -19,7 +19,7 @@
         in
         rec {
           default = claude-agents-scoped;
-          claude-agents-scoped = pkgs.buildGoModule {
+          claude-agents-scoped = pkgs.buildGo127Module {
             pname = "claude-agents-scoped";
             version = "0.1.0";
             src = self;
