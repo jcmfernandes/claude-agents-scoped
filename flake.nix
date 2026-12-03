@@ -28,7 +28,7 @@
             postInstall = ''
               install -Dm755 $out/bin/view $out/libexec/claude-agents-scoped/view
               rm $out/bin/view
-              install -Dm755 claude-agents-scoped $out/bin/claude-agents-scoped
+              install -Dm755 bin/claude-agents-scoped $out/bin/claude-agents-scoped
               substituteInPlace $out/bin/claude-agents-scoped \
                 --replace-fail @view@ $out/libexec/claude-agents-scoped/view
               # Suffix, not prefix: fusermount3 must stay the system's setuid
