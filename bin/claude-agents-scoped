@@ -6,6 +6,7 @@
 set -eu
 
 view=@view@
+proxy=@proxy@
 suffix=--worktrees
 if [ "${1-}" = --worktrees-suffix ]; then
   suffix=$2
@@ -25,14 +26,29 @@ else
   top=$dir
 fi
 
+# The daemon reports live sessions over its control socket.  Without one,
+# `claude agents` would start a daemon inside the filtered views.
+ctl=
+for s in "${TMPDIR:-/tmp}/cc-daemon-$(id -u)"/*/control.sock; do
+  [ -S "$s" ] && ctl=$s
+done
+if [ -z "$ctl" ]; then
+  echo "claude-agents-scoped: no Claude daemon running" >&2
+  exit 1
+fi
+
 mnt=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/claude-agents-scoped.XXXXXX")
 mkdir "$mnt/jobs" "$mnt/sessions"
 for d in jobs sessions; do
   "$view" "$HOME/.claude/$d" "$mnt/$d" "$top" "$top$suffix" &
 done
+"$proxy" "$ctl" "$mnt/control.sock" "$top" "$top$suffix" &
+proxy_pid=$!
 cleanup() {
+  kill "$proxy_pid" 2>/dev/null || true
   for d in jobs sessions; do fusermount3 -u "$mnt/$d" 2>/dev/null || true; done
   wait
+  rm -f "$mnt/control.sock"
   rmdir "$mnt/jobs" "$mnt/sessions" "$mnt"
 }
 trap cleanup EXIT
@@ -41,23 +57,27 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+ready() {
+  mountpoint -q "$mnt/jobs" && mountpoint -q "$mnt/sessions" && [ -S "$mnt/control.sock" ]
+}
 for _ in $(seq 50); do
-  mountpoint -q "$mnt/jobs" && mountpoint -q "$mnt/sessions" && break
+  ready && break
   sleep 0.1
 done
-if ! { mountpoint -q "$mnt/jobs" && mountpoint -q "$mnt/sessions"; }; then
-  echo "claude-agents-scoped: mounting the filtered views failed" >&2
+if ! ready; then
+  echo "claude-agents-scoped: starting the filtered views failed" >&2
   exit 1
 fi
 
-# Private mount namespace: bind the views over the real dirs.  Mounting needs
-# root in a user namespace; the inner unshare maps back to our own uid/gid so
-# claude does not run as (namespaced) root.
+# Private mount namespace: bind the views over the real dirs and socket.
+# Mounting needs root in a user namespace; the inner unshare maps back to our
+# own uid/gid so claude does not run as (namespaced) root.
 export CAS_MNT="$mnt" CAS_JOBS="$(realpath "$HOME/.claude/jobs")" \
-  CAS_SESSIONS="$(realpath "$HOME/.claude/sessions")" \
+  CAS_SESSIONS="$(realpath "$HOME/.claude/sessions")" CAS_CTL="$ctl" \
   CAS_UID="$(id -u)" CAS_GID="$(id -g)"
 unshare --map-root-user --mount -- sh -c '
   mount --bind "$CAS_MNT/jobs" "$CAS_JOBS"
   mount --bind "$CAS_MNT/sessions" "$CAS_SESSIONS"
+  mount --bind "$CAS_MNT/control.sock" "$CAS_CTL"
   exec unshare --map-user="$CAS_UID" --map-group="$CAS_GID" -- claude agents "$@"
 ' sh "$@"

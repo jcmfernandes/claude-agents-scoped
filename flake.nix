@@ -26,11 +26,12 @@
             vendorHash = "sha256-9G416JnyZmlTG7jC5KBnzu2dKJcVKd9uYgF0Ib9Pj/w=";
             nativeBuildInputs = [ pkgs.makeWrapper ];
             postInstall = ''
-              install -Dm755 $out/bin/view $out/libexec/claude-agents-scoped/view
-              rm $out/bin/view
+              mkdir -p $out/libexec/claude-agents-scoped
+              mv $out/bin/view $out/bin/proxy $out/libexec/claude-agents-scoped/
               install -Dm755 bin/claude-agents-scoped $out/bin/claude-agents-scoped
               substituteInPlace $out/bin/claude-agents-scoped \
-                --replace-fail @view@ $out/libexec/claude-agents-scoped/view
+                --replace-fail @view@ $out/libexec/claude-agents-scoped/view \
+                --replace-fail @proxy@ $out/libexec/claude-agents-scoped/proxy
               # Suffix, not prefix: fusermount3 must stay the system's setuid
               # wrapper, and `claude` the user's own.
               wrapProgram $out/bin/claude-agents-scoped \

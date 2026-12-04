@@ -20,8 +20,11 @@ Sessions under `<repo>` and `<repo>SUFFIX` (default `--worktrees`) are listed.
 Claude Code keeps sessions in `~/.claude/jobs/<id>/state.json` and
 `~/.claude/sessions/<pid>.json`, each with a `cwd`. A FUSE view of each
 directory hides the entries whose `cwd` is outside the repository and passes
-everything else through. `claude agents` runs in a private mount namespace
-with the views bound over the real directories; nothing else sees them.
+everything else through. Live sessions come from the Claude daemon's control
+socket instead; a proxy drops the same entries from its replies. `claude
+agents` runs in a private mount namespace with the views and the proxy bound
+over the real ones; nothing else sees them. It needs the daemon already
+running.
 
 This depends on Claude Code's undocumented state layout and can break on any
 update.
