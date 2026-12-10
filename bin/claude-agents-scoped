@@ -38,7 +38,7 @@ if [ -z "$ctl" ]; then
 fi
 
 mnt=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/claude-agents-scoped.XXXXXX")
-mkdir "$mnt/jobs" "$mnt/sessions"
+mkdir "$mnt/jobs" "$mnt/sessions" "$mnt/daemon"
 for d in jobs sessions; do
   "$view" "$HOME/.claude/$d" "$mnt/$d" "$top" "$top$suffix" &
 done
@@ -49,7 +49,7 @@ cleanup() {
   for d in jobs sessions; do fusermount3 -u "$mnt/$d" 2>/dev/null || true; done
   wait
   rm -f "$mnt/control.sock"
-  rmdir "$mnt/jobs" "$mnt/sessions" "$mnt"
+  rmdir "$mnt/jobs" "$mnt/sessions" "$mnt/daemon" "$mnt"
 }
 trap cleanup EXIT
 # Closing the terminal (or killing the Emacs buffer) sends HUP.
@@ -72,12 +72,28 @@ fi
 # Private mount namespace: bind the views over the real dirs and socket.
 # Mounting needs root in a user namespace; the inner unshare maps back to our
 # own uid/gid so claude does not run as (namespaced) root.
+#
+# The socket is not bound in place: when the daemon restarts it replaces
+# control.sock, and unlinking a file detaches mounts on it in every namespace,
+# leaving claude on the unfiltered socket.  Instead a private tmpfs covers the
+# daemon dir, holding the proxy socket and the real dir's other entries bound
+# back in.
 export CAS_MNT="$mnt" CAS_JOBS="$(realpath "$HOME/.claude/jobs")" \
   CAS_SESSIONS="$(realpath "$HOME/.claude/sessions")" CAS_CTL="$ctl" \
   CAS_UID="$(id -u)" CAS_GID="$(id -g)"
 unshare --map-root-user --mount -- sh -c '
   mount --bind "$CAS_MNT/jobs" "$CAS_JOBS"
   mount --bind "$CAS_MNT/sessions" "$CAS_SESSIONS"
+  d=$(dirname "$CAS_CTL")
+  mount --bind "$d" "$CAS_MNT/daemon"
+  mount -t tmpfs -o mode=700 tmpfs "$d"
+  for e in "$CAS_MNT/daemon"/*; do
+    n=${e##*/}
+    [ "$n" = control.sock ] && continue
+    if [ -d "$e" ]; then mkdir "$d/$n"; else touch "$d/$n"; fi
+    mount --bind "$e" "$d/$n"
+  done
+  touch "$CAS_CTL"
   mount --bind "$CAS_MNT/control.sock" "$CAS_CTL"
   exec unshare --map-user="$CAS_UID" --map-group="$CAS_GID" -- claude agents "$@"
 ' sh "$@"
