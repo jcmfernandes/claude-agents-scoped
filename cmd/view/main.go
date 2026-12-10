@@ -134,7 +134,10 @@ func main() {
 		EntryTimeout:    &zero,
 		AttrTimeout:     &zero,
 		NegativeTimeout: &zero,
-		MountOptions:    fuse.MountOptions{FsName: "claude-agents-scoped", Name: "claude-agents-scoped"},
+		// No splice: the files are small, and each splice pipe counts against
+		// the per-user pipe budget (fs.pipe-user-pages-soft).  Past it, every
+		// read logs "trySplice: ... operation not permitted" over the TUI.
+		MountOptions: fuse.MountOptions{FsName: "claude-agents-scoped", Name: "claude-agents-scoped", DisableSplice: true},
 	})
 	if err != nil {
 		log.Fatal(err)
